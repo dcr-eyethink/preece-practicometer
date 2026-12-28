@@ -3309,11 +3309,43 @@
     }).catch(err => console.error('Failed to start practice log:', err));
   }
 
-  function finishPracticeLogSession() {
+  // A set left open is split after an hour without playing, so that each
+  // day's practice is logged under its own day: the old entry is closed, and a
+  // new one starts when playing resumes.
+  const STALE_MS = 3600000;
+  let lastPlayAt = Date.now(), logStale = false;
+  function closeStaleLog() {
+    if (!practiceActive || logStale || Date.now() - lastPlayAt < STALE_MS) return;
+    finalizeFreeplayElapsed();
+    stopPracticeTimer(); stopSessionTimer();
+    finishPracticeLogSession(true);
+    logStale = true;
+    sessionElapsed = 0; sessionTimeEl.textContent = '0:00';
+    sessionActivities = [];
+    remainSec = totalSec; updateCircle();
+  }
+  function markPlaying() {
+    closeStaleLog();
+    lastPlayAt = Date.now();
+    if (!logStale || !practiceActive) return;
+    logStale = false;
+    startPracticeLogSession();
+    const row = rows[practiceIdx];
+    if (row) {
+      const lvls = parseLevels(row.notes), lvl = lvls && (lvls[row.activeLevel || 0] || lvls[0]);
+      sessionActivities.push({ activity: row.activity, minutes: parseFloat(row.time) || 0, level: lvl ? lvl.title : null });
+    }
+  }
+  setInterval(() => {
+    // Without a MIDI keyboard, a running timer is the only sign of playing.
+    if (timerId && !midiPresent()) markPlaying(); else closeStaleLog();
+  }, 30000);
+
+  function finishPracticeLogSession(quiet) {
     if (logHeartbeatId) { clearInterval(logHeartbeatId); logHeartbeatId = null; }
     if (practiceLogId && window.api && window.api.finishPracticeLog) {
-      const logId = practiceLogId;
-      window.api.finishPracticeLog(practiceLogId, { durationSec: sessionElapsed, activities: sessionActivities }).then(() => showDayTotal(logId, sessionElapsed)).catch(err => console.error('Failed to finalize practice log:', err));
+      const logId = practiceLogId, secs = sessionElapsed;
+      window.api.finishPracticeLog(practiceLogId, { durationSec: sessionElapsed, activities: sessionActivities }).then(() => { if (!quiet) showDayTotal(logId, secs); }).catch(err => console.error('Failed to finalize practice log:', err));
     }
     practiceLogId = null;
   }
@@ -3815,6 +3847,7 @@
   function goToItem(idx) { loadPracticeItem(idx, true); }
   function startPracticeTimer() {
     if (timerId) return;
+    markPlaying();
     if (!sessionStarted) { sessionStarted = true; startSessionTimer(); window.dispatchEvent(new CustomEvent('practice-session-start', { detail: { setName: currentSetName } })); } else resumeSessionTimer();
     goBtn.style.display = 'none'; pauseBtn.style.display = '';
     timerId = setInterval(() => { remainSec--; updateCircle(); if (remainSec === 0 && totalSec > 0) playChime(); }, 1000);
@@ -3866,6 +3899,7 @@
     if (window.MidiInput) window.MidiInput.onNoteOn(() => {
       if (idleModal) { hideIdleModal(); startPracticeTimer(); }
       lastMidiAt = Date.now();
+      if (practiceActive) markPlaying();
       if (practiceActive && !timerId && practiceIdx < rows.length) startPracticeTimer();
       freeplayNote();
     });
@@ -3883,8 +3917,8 @@
   // ── Free play ──
   // MIDI is watched even outside a practice set. One window shows how many
   // minutes of actual playing there have been since the first note (silences
-  // over 30s don't count) and offers to log it as "Free play" or ignore it.
-  const FP_GAP_MS = 120000, FP_PAUSE_MS = 30000, FP_MIN_MS = 60000;
+  // over 2 minutes don't count) and offers to log it as "Free play" or ignore it.
+  const FP_GAP_MS = 120000, FP_PAUSE_MS = 120000, FP_MIN_MS = 60000;
   let fpState = 'none', fpFirstAt = 0, fpLast = 0, fpActiveMs = 0, fpLastNoteAt = 0, fpToast = null, fpQuietUntil = 0;
   const fpClock = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   function fpRemoveToast() { if (fpToast) { fpToast.remove(); fpToast = null; } }
@@ -3974,6 +4008,7 @@
     if (notesOpen) openNotesForRow(notesRowIdx); // reposition as inline notes now that practice is active
     sessionStarted = false;
     sessionElapsed = 0; sessionTimeEl.textContent = '0:00';
+    lastPlayAt = Date.now(); logStale = false;
     startPracticeLogSession();
     loadPracticeItem(startIdx);
     updateMobileNavForPracticeState();
