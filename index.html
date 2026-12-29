@@ -3917,32 +3917,76 @@
   // ── Free play ──
   // MIDI is watched even outside a practice set. One window shows how many
   // minutes of actual playing there have been since the first note (silences
-  // over 2 minutes don't count) and offers to log it as "Free play" or ignore it.
+  // over 2 minutes don't count) and offers to log it as "Free play", log it
+  // against an item of the open (or last opened) practice list, or ignore it.
   const FP_GAP_MS = 120000, FP_PAUSE_MS = 120000, FP_MIN_MS = 60000;
   let fpState = 'none', fpFirstAt = 0, fpLast = 0, fpActiveMs = 0, fpLastNoteAt = 0, fpToast = null, fpQuietUntil = 0;
   const fpClock = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   function fpRemoveToast() { if (fpToast) { fpToast.remove(); fpToast = null; } }
   function fpCount(now) { const g = now - fpLast; if (g > 0 && g <= FP_PAUSE_MS) fpActiveMs += g; fpLast = now; }
+  // The list whose items are offered: the open one, else the last one opened.
+  let fpList = null, fpListKey = '';
+  async function fpLoadItems() {
+    if (filePath) { fpList = { name: currentSetName, rows }; fpFillItems(); return; }
+    const id = localStorage.getItem('lastOpenedSet');
+    if (!id || !window.api || !window.api.readCSV) return;
+    try {
+      const data = await window.api.readCSV(id);
+      if (!filePath) { fpList = { name: data.name, rows: data.rows }; fpFillItems(); }
+    } catch (err) { console.error('Failed to load items for free play:', err); }
+  }
+  function fpFillItems() {
+    if (!fpToast) return;
+    const items = fpList ? fpList.rows.map((row, i) => ({ row, i })).filter(x => (x.row.activity || '').trim()) : [];
+    const key = JSON.stringify([fpList && fpList.name, items.map(x => [x.i, x.row.activity])]);
+    fpToast.querySelector('[data-fp="items"]').style.display = items.length ? 'flex' : 'none';
+    if (key === fpListKey) return;
+    fpListKey = key;
+    const sel = fpToast.querySelector('select');
+    sel.innerHTML = '';
+    sel.add(new Option('Choose an item…', ''));
+    const group = document.createElement('optgroup');
+    group.label = (fpList && fpList.name) || 'Practice list';
+    items.forEach(x => group.appendChild(new Option(x.row.activity, x.i)));
+    sel.appendChild(group);
+    fpToast.querySelector('[data-a="item"]').disabled = true;
+  }
   function fpRender() {
     if (fpState !== 'asking' || (!fpToast && fpActiveMs < FP_MIN_MS)) return;
     if (!fpToast) {
       fpToast = document.createElement('div');
       fpToast.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:9998;background:#fff;border:1px solid #b8c2e0;border-radius:12px;padding:12px 16px;box-shadow:0 6px 24px rgba(0,0,0,.2);font-size:14px;max-width:300px';
+      const btn = 'font:inherit;padding:4px 12px;border-radius:8px;cursor:pointer;';
+      // Built once: only the text line changes as notes arrive, so an open item menu isn't disturbed.
+      fpToast.innerHTML = '<div data-fp="text" style="margin-bottom:8px"></div>'
+        + '<button data-a="log" style="' + btn + 'border:1px solid #3a6fe0;background:#3a6fe0;color:#fff">Log as free play</button> '
+        + '<button data-a="ignore" style="' + btn + 'border:1px solid #b8c2e0;background:#f4f6fc">Ignore</button>'
+        + '<div data-fp="items" style="display:none;gap:6px;margin-top:10px"><select aria-label="Practice item to add these minutes to" style="font:inherit;flex:1;min-width:0;padding:4px;border-radius:8px;border:1px solid #b8c2e0;background:#fff"></select>'
+        + '<button data-a="item" disabled style="' + btn + 'border:1px solid #b8c2e0;background:#f4f6fc">Add</button></div>';
       fpToast.addEventListener('click', e => { const a = e.target.dataset && e.target.dataset.a; if (a) fpAct(a); });
+      fpToast.querySelector('select').addEventListener('change', e => { fpToast.querySelector('[data-a="item"]').disabled = e.target.value === ''; });
+      fpToast.addEventListener('pointerenter', fpLoadItems); // picks up a list opened or edited since
       document.body.appendChild(fpToast);
+      fpList = null; fpListKey = '';
+      fpLoadItems();
     }
     const m = Math.floor(fpActiveMs / 60000), sec = Math.floor(fpActiveMs / 1000) % 60;
-    fpToast.innerHTML = '<div style="margin-bottom:8px">There&rsquo;s been <b>' + (m ? m + ' min ' : '') + sec + ' s</b> of activity since <b>' + fpClock(fpFirstAt) + '</b>.</div>'
-      + '<button data-a="log" style="font:inherit;padding:4px 12px;border-radius:8px;border:1px solid #3a6fe0;background:#3a6fe0;color:#fff;cursor:pointer">Log as free play</button> '
-      + '<button data-a="ignore" style="font:inherit;padding:4px 12px;border-radius:8px;border:1px solid #b8c2e0;background:#f4f6fc;cursor:pointer">Ignore</button>';
+    fpToast.querySelector('[data-fp="text"]').innerHTML = 'There&rsquo;s been <b>' + (m ? m + ' min ' : '') + sec + ' s</b> of activity since <b>' + fpClock(fpFirstAt) + '</b>.';
   }
   function fpAct(a) {
+    let setName = 'Free play', activity = 'Free play', level = null;
+    if (a === 'item') {
+      const val = fpToast.querySelector('select').value, row = val !== '' && fpList ? fpList.rows[+val] : null;
+      if (!row) return;
+      const lvls = parseLevels(row.notes), lvl = lvls && (lvls[row.activeLevel || 0] || lvls[0]);
+      setName = fpList.name; activity = row.activity; level = lvl ? lvl.title : null;
+    }
     const secs = Math.max(1, Math.round(fpActiveMs / 1000)), startedAt = new Date(fpFirstAt).toISOString();
     fpState = 'none'; fpQuietUntil = Date.now() + FP_GAP_MS; fpRemoveToast();
-    if (a !== 'log' || !window.api || !window.api.startPracticeLog) return;
-    window.api.startPracticeLog('Free play').then(async id => {
+    if (a === 'ignore' || !window.api || !window.api.startPracticeLog) return;
+    window.api.startPracticeLog(setName).then(async id => {
       if (window.api.updatePracticeLogEntry) await window.api.updatePracticeLogEntry(id, { startedAt }).catch(() => {});
-      await window.api.finishPracticeLog(id, { durationSec: secs, activities: [{ activity: 'Free play', minutes: Math.round(secs / 6) / 10, level: null }] });
+      await window.api.finishPracticeLog(id, { durationSec: secs, activities: [{ activity, minutes: Math.round(secs / 6) / 10, level }] });
       showDayTotal(id, secs);
     }).catch(err => console.error('Failed to log free play:', err));
   }
