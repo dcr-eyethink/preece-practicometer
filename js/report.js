@@ -51,7 +51,7 @@
     <div class="rep-stats" id="repStats"></div>
     <div class="rep-card"><h3 id="repLineTitle">Minutes practised per day</h3><div id="repLine"></div></div>
     <div class="rep-card"><h3>Total minutes per practice item</h3><div id="repBars"></div></div>
-    <div class="rep-card"><h3>Average minutes per day, by item</h3><p class="rep-note">Averaged over every day in the period, including days when the item wasn’t played. 1/7 means it was played on 1 of 7 days.</p><div id="repAvg"></div></div>`;
+    <div class="rep-card"><h3>Average minutes per day, by item</h3><p class="rep-note">Averaged over every day in the period, including days when the item wasn’t played. The marker on the right-hand line shows the share of days it was played: far left is none, far right is every day.</p><div id="repAvg"></div></div>`;
   document.body.appendChild(overlay);
   const tip = document.createElement('div');
   tip.className = 'rep-tip';
@@ -168,9 +168,9 @@
     });
   }
 
-  function barChart(host, items, key, unit, nDays) { // nDays: also show days played / days in the period
+  function barChart(host, items, key, unit, nDays) { // nDays: also show the share of days played, as a marker on a line
     if (!items.length) { host.innerHTML = '<div class="rep-empty">No itemised activity in this period.</div>'; return; }
-    const rowH = 26, L = 190, R = nDays ? 120 : 60, T = 6, W = 900, H = T + items.length * rowH + 6;
+    const rowH = 26, L = 190, R = nDays ? 220 : 60, T = 6, W = 900, H = T + items.length * rowH + 6;
     const max = Math.max(...items.map(i => i[key])), fmt = nDays ? fmtAvg : fmtMin;
     let s = `<svg viewBox="0 0 ${W} ${H}" xmlns="${NS}" font-size="12" fill="#334">`;
     items.forEach((it, i) => {
@@ -178,7 +178,14 @@
       const label = it.name.length > 28 ? it.name.slice(0, 27) + '…' : it.name;
       s += `<text x="${L - 8}" y="${y + 16}" text-anchor="end">${esc(label)}</text>` +
            `<rect data-i="${i}" x="${L}" y="${y + 3}" width="${w}" height="${rowH - 8}" rx="3" fill="${it.color}"/>` +
-           `<text x="${L + w + 6}" y="${y + 16}" fill="#667">${esc(fmt(it[key]))}${nDays ? `<tspan dx="8" fill="#99a">${it.days.size}/${nDays}</tspan>` : ''}</text>`;
+           `<text x="${L + w + 6}" y="${y + 16}" fill="#667">${esc(fmt(it[key]))}</text>`;
+      if (nDays) {
+        const x0 = W - 136, x1 = W - 16, xm = x0 + (x1 - x0) * it.days.size / nDays, ym = y + rowH / 2 - 1;
+        s += `<line x1="${x0}" x2="${x1}" y1="${ym}" y2="${ym}" stroke="#d5dae6" stroke-width="2"/>` +
+             `<line x1="${x0}" x2="${xm}" y1="${ym}" y2="${ym}" stroke="${it.color}" stroke-width="2"/>` +
+             `<line x1="${xm}" x2="${xm}" y1="${ym - 7}" y2="${ym + 7}" stroke="${it.color}" stroke-width="3"/>` +
+             `<rect data-i="${i}" x="${x0 - 4}" y="${y}" width="${x1 - x0 + 8}" height="${rowH}" fill="transparent"/>`; // hover target
+      }
     });
     s += '</svg>';
     host.innerHTML = s;
