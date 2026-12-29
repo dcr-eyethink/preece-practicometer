@@ -23,6 +23,7 @@
   .rep-stat span { font-size: 12px; color: #667; }
   .rep-card { border: 1px solid #e0e4ee; border-radius: 12px; padding: 14px 16px 10px; margin-bottom: 18px; }
   .rep-card h3 { margin: 0 0 8px; font-size: 15px; color: #334; }
+  .rep-note { margin: -4px 0 8px; font-size: 12px; color: #667; }
   .rep-card svg { width: 100%; height: auto; display: block; }
   .rep-legend { display: flex; gap: 18px; flex-wrap: wrap; font-size: 12px; color: #556; padding: 4px 0 6px 44px; }
   .rep-legend i { display: inline-block; width: 14px; height: 4px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
@@ -50,7 +51,7 @@
     <div class="rep-stats" id="repStats"></div>
     <div class="rep-card"><h3 id="repLineTitle">Minutes practised per day</h3><div id="repLine"></div></div>
     <div class="rep-card"><h3>Total minutes per practice item</h3><div id="repBars"></div></div>
-    <div class="rep-card"><h3>Average minutes per practice session of each item</h3><div id="repAvg"></div></div>`;
+    <div class="rep-card"><h3>Average minutes per day, by item</h3><p class="rep-note">Averaged over every day in the period, including days when the item wasn’t played. 1/7 means it was played on 1 of 7 days.</p><div id="repAvg"></div></div>`;
   document.body.appendChild(overlay);
   const tip = document.createElement('div');
   tip.className = 'rep-tip';
@@ -99,6 +100,9 @@
   const PALETTE = ['#3b6fd8', '#e08a2e', '#2fa37a', '#c0508f', '#8a62d0', '#d1503f', '#2aa0c4', '#9a9a2e', '#6a7fa8', '#b5763a'];
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const fmtMin = m => m >= 60 ? Math.floor(m / 60) + 'h ' + Math.round(m % 60) + 'm' : Math.round(m) + 'm';
+
+  // Averages can be small, so keep a decimal below 10 minutes.
+  const fmtAvg = m => m > 0 && m < 9.95 ? (m < 0.05 ? '<0.1' : Math.round(m * 10) / 10) + 'm' : fmtMin(m);
 
   // Round the axis maximum up to a tidy value and return tick values.
   function niceAxis(max, minutes) {
@@ -164,23 +168,23 @@
     });
   }
 
-  function barChart(host, items, key, unit) {
+  function barChart(host, items, key, unit, nDays) { // nDays: also show days played / days in the period
     if (!items.length) { host.innerHTML = '<div class="rep-empty">No itemised activity in this period.</div>'; return; }
-    const rowH = 26, L = 190, R = 60, T = 6, W = 900, H = T + items.length * rowH + 6;
-    const max = Math.max(...items.map(i => i[key]));
+    const rowH = 26, L = 190, R = nDays ? 120 : 60, T = 6, W = 900, H = T + items.length * rowH + 6;
+    const max = Math.max(...items.map(i => i[key])), fmt = nDays ? fmtAvg : fmtMin;
     let s = `<svg viewBox="0 0 ${W} ${H}" xmlns="${NS}" font-size="12" fill="#334">`;
     items.forEach((it, i) => {
       const y = T + i * rowH, w = Math.max(2, (W - L - R) * it[key] / max);
       const label = it.name.length > 28 ? it.name.slice(0, 27) + '…' : it.name;
       s += `<text x="${L - 8}" y="${y + 16}" text-anchor="end">${esc(label)}</text>` +
            `<rect data-i="${i}" x="${L}" y="${y + 3}" width="${w}" height="${rowH - 8}" rx="3" fill="${it.color}"/>` +
-           `<text x="${L + w + 6}" y="${y + 16}" fill="#667">${fmtMin(it[key])}</text>`;
+           `<text x="${L + w + 6}" y="${y + 16}" fill="#667">${esc(fmt(it[key]))}${nDays ? `<tspan dx="8" fill="#99a">${it.days.size}/${nDays}</tspan>` : ''}</text>`;
     });
     s += '</svg>';
     host.innerHTML = s;
     host.querySelectorAll('rect').forEach(r => {
       const it = items[+r.dataset.i];
-      hover(r, it.name + ': ' + fmtMin(it[key]) + unit + ' (total ' + fmtMin(it.min) + ', ' + it.count + ' session' + (it.count === 1 ? '' : 's') + ')');
+      hover(r, it.name + ': ' + fmt(it[key]) + unit + ' (total ' + fmtMin(it.min) + ', ' + (nDays ? 'played on ' + it.days.size + ' of ' + nDays + ' day' + (nDays === 1 ? '' : 's') : it.count + ' session' + (it.count === 1 ? '' : 's')) + ')');
     });
   }
 
@@ -207,11 +211,12 @@
       const t = new Date(new Date(e.started_at).getTime() - 4 * 3600000);
       if (t < from || t >= end) return;
       sessions++; inRange.push({ t, min: (e.duration_sec || 0) / 60 });
+      const played = new Set(); // an item repeated within a session counts as one session
       (Array.isArray(e.activities) ? e.activities : []).forEach(a => {
         const m = parseFloat(a.minutes) || 0;
         if (!a.activity || m <= 0) return;
-        const it = itemMap.get(a.activity) || { name: a.activity, min: 0, count: 0 };
-        it.min += m; it.count++; itemMap.set(a.activity, it);
+        const it = itemMap.get(a.activity) || { name: a.activity, min: 0, count: 0, days: new Set() };
+        it.min += m; it.days.add(dayKey(t)); if (!played.has(a.activity)) { played.add(a.activity); it.count++; } itemMap.set(a.activity, it);
       });
     });
 
@@ -262,8 +267,8 @@
       `<div class="rep-stat"><b>${active ? fmtMin(total / active) : '–'}</b><span>average per day played</span></div>`;
     lineChart(overlay.querySelector('#repLine'), bins, refs, mode);
     const items = [...itemMap.values()].sort((a, b) => b.min - a.min);
-    items.forEach((it, i) => { it.color = PALETTE[i % PALETTE.length]; it.avg = it.min / it.count; });
+    items.forEach((it, i) => { it.color = PALETTE[i % PALETTE.length]; it.avg = it.min / nDays; });
     barChart(overlay.querySelector('#repBars'), items, 'min', '');
-    barChart(overlay.querySelector('#repAvg'), items.slice().sort((a, b) => b.avg - a.avg), 'avg', ' avg/session');
+    barChart(overlay.querySelector('#repAvg'), items.slice().sort((a, b) => b.avg - a.avg), 'avg', ' per day', nDays);
   }
 })();
