@@ -2728,7 +2728,7 @@
     // its live settings — otherwise only saved on "next item" / the
     // practice X button / a function's own back button (see
     // captureActiveRowSettings' callers) — would otherwise be lost.
-    finalizeFreeplayElapsed();
+    finalizeItemElapsed();
     captureActiveRowSettings();
     stopPracticeTimer();
     stopSessionTimer();
@@ -3303,7 +3303,7 @@
       practiceLogId = id;
       if (logHeartbeatId) clearInterval(logHeartbeatId);
       logHeartbeatId = setInterval(() => {
-        finalizeFreeplayElapsed();
+        finalizeItemElapsed();
         if (practiceLogId) window.api.updatePracticeLog(practiceLogId, { durationSec: sessionElapsed, activities: sessionActivities }).catch(() => {});
       }, LOG_HEARTBEAT_MS);
     }).catch(err => console.error('Failed to start practice log:', err));
@@ -3316,7 +3316,7 @@
   let lastPlayAt = Date.now(), logStale = false;
   function closeStaleLog() {
     if (!practiceActive || logStale || Date.now() - lastPlayAt < STALE_MS) return;
-    finalizeFreeplayElapsed();
+    finalizeItemElapsed();
     stopPracticeTimer(); stopSessionTimer();
     finishPracticeLogSession(true);
     logStale = true;
@@ -3333,7 +3333,7 @@
     const row = rows[practiceIdx];
     if (row) {
       const lvls = parseLevels(row.notes), lvl = lvls && (lvls[row.activeLevel || 0] || lvls[0]);
-      sessionActivities.push({ activity: row.activity, minutes: parseFloat(row.time) || 0, level: lvl ? lvl.title : null });
+      sessionActivities.push({ activity: row.activity, minutes: 0, level: lvl ? lvl.title : null });
     }
   }
   setInterval(() => {
@@ -3366,13 +3366,13 @@
     timerWrap.classList.toggle('overtime', over);
     timerText.textContent = freeplay ? fmtTime(-remainSec) : (over ? '+' + fmtTime(-remainSec) : fmtTime(remainSec));
   }
-  // Freeplay items are logged with their actual elapsed time rather than the
-  // planned 0 — call this right before switching away from (or ending
-  // practice on) whichever item is currently showing, while remainSec still
-  // holds that item's elapsed time.
-  function finalizeFreeplayElapsed() {
-    if (totalSec !== 0 || !sessionActivities.length) return;
-    const elapsedMin = Math.max(0, -remainSec) / 60;
+  // Every item is logged with the time actually played on it — past its
+  // allotted time, or short of it — not the planned minutes. Call this right
+  // before switching away from (or ending practice on) whichever item is
+  // currently showing, while totalSec/remainSec still hold its timing.
+  function finalizeItemElapsed() {
+    if (!sessionActivities.length) return;
+    const elapsedMin = Math.max(0, totalSec - remainSec) / 60;
     sessionActivities[sessionActivities.length - 1].minutes = Math.round(elapsedMin * 10) / 10;
   }
   function syncPracticeTime() {
@@ -3484,7 +3484,7 @@
   }
 
   function loadPracticeItem(idx, autoStart) {
-    finalizeFreeplayElapsed();
+    finalizeItemElapsed();
     captureActiveRowSettings();
     stopPracticeTimer();
     // skip disabled rows
@@ -3503,7 +3503,7 @@
       let lvlIdx = row.activeLevel || 0;
       if (lvls && (lvlIdx >= lvls.length || lvlIdx < 0)) lvlIdx = 0;
       const level = lvls ? lvls[lvlIdx].title : null;
-      sessionActivities.push({ activity: row.activity, minutes: parseFloat(row.time) || 0, level });
+      sessionActivities.push({ activity: row.activity, minutes: 0, level });
     }
     dispatchActiveRow(row);
     // During practice, an item's notes show under the timer automatically; if the user has the
@@ -4072,7 +4072,7 @@
   }
   document.getElementById('practiceBtn').addEventListener('click', () => openPracticeAt(0));
   document.getElementById('practiceClose').addEventListener('click', () => {
-    finalizeFreeplayElapsed();
+    finalizeItemElapsed();
     captureActiveRowSettings();
     window.dispatchEvent(new Event('practice-session-end'));
     stopPracticeTimer(); stopSessionTimer();
