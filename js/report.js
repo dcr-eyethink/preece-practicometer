@@ -51,7 +51,7 @@
     <div class="rep-stats" id="repStats"></div>
     <div class="rep-card"><h3 id="repLineTitle">Minutes practised per day</h3><div id="repLine"></div></div>
     <div class="rep-card"><h3>Total minutes per practice item</h3><div id="repBars"></div></div>
-    <div class="rep-card"><h3>Average minutes per day, by item</h3><p class="rep-note">Averaged over every day in the period, including days when the item wasn’t played. The line and marker over each bar show the share of days it was played: far left is none, far right is every day.</p><div id="repAvg"></div></div>`;
+    <div class="rep-card"><h3>Average minutes per day, by item</h3><p class="rep-note">Averaged over every day in the period, including days when the item wasn’t played. The darker marker on each row shows the share of days it was played: far left is none, far right is every day.</p><div id="repAvg"></div></div>`;
   document.body.appendChild(overlay);
   const tip = document.createElement('div');
   tip.className = 'rep-tip';
@@ -100,6 +100,8 @@
   const PALETTE = ['#3b6fd8', '#e08a2e', '#2fa37a', '#c0508f', '#8a62d0', '#d1503f', '#2aa0c4', '#9a9a2e', '#6a7fa8', '#b5763a'];
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const fmtMin = m => m >= 60 ? Math.floor(m / 60) + 'h ' + Math.round(m % 60) + 'm' : Math.round(m) + 'm';
+
+  const darker = hex => '#' + [1, 3, 5].map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) * 0.65).toString(16).padStart(2, '0')).join('');
 
   // Averages can be small, so keep a decimal below 10 minutes.
   const fmtAvg = m => m > 0 && m < 9.95 ? (m < 0.05 ? '<0.1' : Math.round(m * 10) / 10) + 'm' : fmtMin(m);
@@ -168,7 +170,7 @@
     });
   }
 
-  function barChart(host, items, key, unit, nDays) { // nDays: also show the share of days played, as a line and marker over the bar
+  function barChart(host, items, key, unit, nDays) { // nDays: also show the share of days played, as a marker over the bar
     if (!items.length) { host.innerHTML = '<div class="rep-empty">No itemised activity in this period.</div>'; return; }
     const rowH = 26, L = 190, R = nDays ? 80 : 60, T = 6, W = 900, H = T + items.length * rowH + 6;
     const max = Math.max(...items.map(i => i[key])), fmt = nDays ? fmtAvg : fmtMin;
@@ -181,15 +183,14 @@
            `<text x="${nDays ? W - R + 14 : L + w + 6}" y="${y + 16}" fill="#667">${esc(fmt(it[key]))}</text>`;
       if (nDays) {
         const x1 = W - R, xm = L + (x1 - L) * it.days.size / nDays, ym = y + rowH / 2 - 1;
-        s += `<line x1="${L}" x2="${x1}" y1="${ym}" y2="${ym}" stroke="#223" stroke-opacity="0.15"/>` +
-             `<line x1="${L}" x2="${xm}" y1="${ym}" y2="${ym}" stroke="#223" stroke-width="1.5"/>` +
-             `<line x1="${xm}" x2="${xm}" y1="${ym - 9}" y2="${ym + 9}" stroke="#223" stroke-width="3"/>` +
+        s += `<line x1="${L + w}" x2="${x1}" y1="${ym}" y2="${ym}" stroke="#223" stroke-opacity="0.15"/>` +
+             `<rect class="rep-mark" x="${xm - 4}" y="${ym - 11}" width="8" height="22" rx="3" fill="${darker(it.color)}"/>` +
              `<rect data-i="${i}" x="${L}" y="${y}" width="${x1 - L + 4}" height="${rowH}" fill="transparent"/>`; // hover target
       }
     });
     s += '</svg>';
     host.innerHTML = s;
-    host.querySelectorAll('rect').forEach(r => {
+    host.querySelectorAll('rect[data-i]').forEach(r => {
       const it = items[+r.dataset.i];
       hover(r, it.name + ': ' + fmt(it[key]) + unit + ' (total ' + fmtMin(it.min) + ', ' + (nDays ? 'played on ' + it.days.size + ' of ' + nDays + ' day' + (nDays === 1 ? '' : 's') : it.count + ' session' + (it.count === 1 ? '' : 's')) + ')');
     });
