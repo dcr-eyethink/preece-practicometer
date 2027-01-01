@@ -32,7 +32,7 @@
 
   async function show(container, url) {
     clear(container);
-    let gone = false, doc = null, loading = null, pageNo = 1, zoom = 1, task = null, drawId = 0, full = false;
+    let gone = false, doc = null, loading = null, pageNo = 1, zoom = 1, task = null, drawId = 0, full = false, size = null, goTop = false, timer = null;
     const view = { destroy, key };
     views.set(container, view); current = view;
 
@@ -57,14 +57,39 @@
     }
     root.addEventListener('click', e => { const b = e.target.closest('[data-pv]'); if (b) act(b.dataset.pv); });
 
+    function showZoom() {
+      q('[data-pv="out"]').disabled = zoom <= MIN; q('[data-pv="in"]').disabled = zoom >= MAX;
+      q('.pv-zoom').textContent = zoom === 1 ? 'Fit' : Math.round(zoom * 100) + '%';
+    }
+
+    // Spreading or pinching two fingers on a trackpad arrives as a wheel event
+    // with ctrlKey set. The drawn page is stretched at once, keeping the spot
+    // under the pointer still, and redrawn sharply when the fingers stop.
+    pageEl.addEventListener('wheel', e => {
+      if (!e.ctrlKey) return; // ordinary scrolling
+      e.preventDefault();
+      const canvas = pageEl.querySelector('canvas');
+      if (!canvas || !size) return;
+      const next = Math.min(MAX, Math.max(MIN, zoom * Math.exp(-Math.max(-50, Math.min(50, e.deltaY)) / 100)));
+      if (next === zoom) return;
+      zoom = next; drawId++; // drop any drawing under way at the old size
+      const r = canvas.getBoundingClientRect(), fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
+      canvas.style.width = Math.floor(size.w * zoom) + 'px'; canvas.style.height = Math.floor(size.h * zoom) + 'px';
+      const n = canvas.getBoundingClientRect();
+      pageEl.scrollLeft += n.left + fx * n.width - e.clientX;
+      pageEl.scrollTop += n.top + fy * n.height - e.clientY;
+      showZoom();
+      clearTimeout(timer); timer = setTimeout(() => { if (Math.abs(zoom - 1) < 0.02) zoom = 1; draw(); }, 150);
+    }, { passive: false });
+
     async function draw(toTop) {
       const id = ++drawId;
+      if (toTop) goTop = true; // remembered if this drawing is overtaken by another
       if (!doc || !pageEl.clientWidth) return; // hidden: redrawn when shown again
       q('.pv-count').textContent = pageNo + ' / ' + doc.numPages;
       q('[data-pv="prev"]').disabled = pageNo === 1;
       q('[data-pv="next"]').disabled = pageNo === doc.numPages;
-      q('[data-pv="out"]').disabled = zoom <= MIN; q('[data-pv="in"]').disabled = zoom >= MAX;
-      q('.pv-zoom').textContent = zoom === 1 ? 'Fit' : Math.round(zoom * 100) + '%';
+      showZoom();
       const page = await doc.getPage(pageNo);
       if (id !== drawId || gone) return;
       const base = page.getViewport({ scale: 1 });
@@ -83,8 +108,10 @@
       // Keep the middle of the view in place when zooming.
       const fx = (pageEl.scrollLeft + pageEl.clientWidth / 2) / pageEl.scrollWidth, top = pageEl.scrollTop / pageEl.scrollHeight;
       pageEl.replaceChildren(canvas);
+      size = { w: base.width * fit, h: base.height * fit };
       pageEl.scrollLeft = fx * pageEl.scrollWidth - pageEl.clientWidth / 2;
-      pageEl.scrollTop = toTop ? 0 : top * pageEl.scrollHeight;
+      pageEl.scrollTop = goTop ? 0 : top * pageEl.scrollHeight;
+      goTop = false;
     }
 
     // The whole document goes full screen with this viewer laid over it, so
@@ -102,7 +129,6 @@
     const onFs = () => { if (!document.fullscreenElement) setFull(false); };
     document.addEventListener('fullscreenchange', onFs);
 
-    let timer = null;
     const ro = new ResizeObserver(() => { clearTimeout(timer); timer = setTimeout(() => draw(), 80); });
     ro.observe(root);
 
