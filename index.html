@@ -171,7 +171,9 @@
   tr.row-picked.row-selected td { background: #dbe6fb; }
   .del-btn:hover { color: #c0392b; background: #fdf0f0; }
   .add-row-btn:hover { color: #27ae60; background: #f0fdf4; }
-  .insert-menu { position: fixed; z-index: 1000; background: #fff; border: 1px solid #ddd; border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,0.15); padding: 6px; min-width: 180px; max-height: 60vh; overflow-y: auto; }
+  .insert-menu-overlay { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,0.35); }
+  .insert-menu { background: #fff; border-radius: 12px; box-shadow: 0 6px 24px rgba(0,0,0,.25); padding: 12px; width: 320px; max-width: calc(100vw - 32px); max-height: calc(100vh - 32px); box-sizing: border-box; overflow-y: auto; }
+  .insert-menu-title { font-size: 16px; font-weight: 600; padding: 4px 8px 6px; overflow-wrap: anywhere; }
   .insert-menu-header { font-size: 11px; text-transform: uppercase; letter-spacing: 0.03em; color: #999; padding: 6px 8px 2px; }
   .insert-menu-item { display: block; width: 100%; text-align: left; padding: 8px; border: none; background: none; border-radius: 6px; font-size: 14px; cursor: pointer; }
   .insert-menu-item:hover { background: #f0f4ff; }
@@ -3152,15 +3154,25 @@
 
   // Menu for choosing what a practice item opens. Dragging a top-bar icon
   // onto the list adds a new item instead.
-  async function showAttachMenu(row, anchorEl) {
-    document.querySelectorAll('.insert-menu').forEach(m => m.remove());
+  async function showAttachMenu(row) {
+    document.querySelectorAll('.insert-menu-overlay').forEach(m => m.remove());
+    const overlay = document.createElement('div');
+    overlay.className = 'insert-menu-overlay';
+    const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey); };
+    const onKey = e => { if (!overlay.isConnected) close(); else if (e.key === 'Escape') { e.preventDefault(); close(); } };
     const menu = document.createElement('div');
     menu.className = 'insert-menu';
+    menu.setAttribute('role', 'dialog'); menu.setAttribute('aria-modal', 'true');
+    const title = document.createElement('div');
+    title.className = 'insert-menu-title';
+    title.textContent = (row.activity || '').trim() || 'This item';
+    menu.setAttribute('aria-label', 'Choose what ' + title.textContent + ' opens');
+    menu.appendChild(title);
     function addItem(label, onClick) {
       const item = document.createElement('button');
       item.className = 'insert-menu-item';
       item.textContent = label;
-      item.addEventListener('click', () => { menu.remove(); onClick(); });
+      item.addEventListener('click', () => { close(); onClick(); });
       menu.appendChild(item);
     }
     function addHeader(text) {
@@ -3170,7 +3182,7 @@
       menu.appendChild(h);
     }
     if (row.kind && row.kind !== 'task') {
-      addHeader('This item');
+      addHeader('Now');
       if (row.functionId === 'forscore' && window.Forscore.available) addItem(row.song ? 'Choose a different song' : 'Choose a song', () => chooseSongFor(row));
       addItem('Remove ' + (row.kind === 'score' ? 'score' : (FUNCTION_LABELS[row.functionId] || 'function')), () => attachToRow(row, null));
     }
@@ -3190,18 +3202,14 @@
     } else {
       scores.forEach(s => addItem(s.name, () => attachToRow(row, makeScoreRow(s.id, s.name))));
     }
-    document.body.appendChild(menu);
-    const r = anchorEl.getBoundingClientRect();
-    const menuW = menu.offsetWidth;
-    menu.style.left = Math.min(r.left, window.innerWidth - menuW - 8) + 'px';
-    menu.style.top = (r.bottom + 4) + 'px';
-    setTimeout(() => {
-      document.addEventListener('click', function onDocClick(e) {
-        if (menu.contains(e.target)) return;
-        menu.remove();
-        document.removeEventListener('click', onDocClick);
-      });
-    }, 0);
+    addHeader('');
+    addItem('Cancel', () => {});
+    overlay.appendChild(menu);
+    overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
+    document.addEventListener('keydown', onKey);
+    document.querySelectorAll('.insert-menu-overlay').forEach(m => m.remove()); // a second quick click
+    document.body.appendChild(overlay);
+    menu.querySelector('.insert-menu-item').focus();
   }
 
   // Handles a drop originating outside the table (a top-bar function icon
@@ -3296,12 +3304,12 @@
           const what = row.kind === 'score' ? 'a score' : row.song ? window.Forscore.title(row.song) : (FUNCTION_LABELS[row.functionId] || 'a learning function');
           badgeIcon.setAttribute('data-tip', 'Opens ' + what + ' when active. Click to change or remove it.');
           badgeIcon.style.cursor = 'pointer';
-          badgeIcon.addEventListener('click', () => showAttachMenu(rows[i], badgeIcon));
+          badgeIcon.addEventListener('click', () => showAttachMenu(rows[i]));
         }
         activityWrap.appendChild(badgeIcon);
       } else if (!practiceActive) {
         const addFn = document.createElement('button'); addFn.className = 'add-row-btn row-kind-slot'; addFn.textContent = '⊕'; addFn.setAttribute('data-tip', 'Add a learning function or score to this item.');
-        addFn.addEventListener('click', () => showAttachMenu(rows[i], addFn));
+        addFn.addEventListener('click', () => showAttachMenu(rows[i]));
         activityWrap.appendChild(addFn);
       }
       activityWrap.appendChild(inA);
