@@ -212,7 +212,7 @@
     const nDays = spanDays(end - from);
     if (!spec) { spec = { u: 'd', n: nDays }; specLabel = nDays + ' days'; }
 
-    const itemMap = new Map();
+    const itemMap = new Map(), songName = window.Forscore.songNamer(entries);
     let sessions = 0;
     const inRange = [];
     entries.forEach(e => {
@@ -223,8 +223,9 @@
       (Array.isArray(e.activities) ? e.activities : []).forEach(a => {
         const m = parseFloat(a.minutes) || 0;
         if (!a.activity || m <= 0) return;
-        const it = itemMap.get(a.activity) || { name: a.activity, min: 0, count: 0, days: new Set() };
-        it.min += m; it.days.add(dayKey(t)); if (!played.has(a.activity)) { played.add(a.activity); it.count++; } itemMap.set(a.activity, it);
+        const { key, name } = songName(a);
+        const it = itemMap.get(key) || { name, min: 0, count: 0, days: new Set() };
+        it.min += m; it.days.add(dayKey(t)); if (!played.has(key)) { played.add(key); it.count++; } itemMap.set(key, it);
       });
     });
 

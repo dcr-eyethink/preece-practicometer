@@ -16,6 +16,7 @@
     earEchoIconBtn: 'Ear Training',
     earPlayIconBtn: 'Sing Training',
     csIconBtn: 'Chord Sequences',
+    forscoreBtn: 'forScore',
     scoresIconBtn: 'Scores'
   };
 

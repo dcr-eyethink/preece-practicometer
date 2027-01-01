@@ -45,6 +45,54 @@ const DEV_URL = process.env.PRACTICOMETER_DEV_URL || 'http://localhost:4173';
 // arbitrary command even though the window loads a remote page.
 const LAUNCHABLE_APPS = ['GarageBand', 'iReal Pro', 'forScore'];
 
+// forScore's own library on this Mac: a flat folder of PDFs, only ever read.
+const FORSCORE_DIR = () => path.join(app.getPath('home'), 'Library/Containers/com.mgsdevelopment.forscore/Data/Documents');
+
+function forscoreError(err) {
+  if (err && err.code === 'ENOENT') return 'No forScore library was found on this Mac.';
+  if (err && (err.code === 'EPERM' || err.code === 'EACCES')) return 'macOS is blocking access to forScore\u2019s files. Allow Practicometer in System Settings > Privacy & Security, then try again.';
+  return 'The forScore library could not be read.';
+}
+
+async function forscoreFiles() {
+  return (await fs.promises.readdir(FORSCORE_DIR())).filter(f => /\.pdf$/i.test(f) && !f.startsWith('.'));
+}
+
+async function listForscore() {
+  try { return { ok: true, files: await forscoreFiles() }; }
+  catch (err) { return { ok: false, error: forscoreError(err) }; }
+}
+
+// The window loads a remote page, so only names actually in the library are
+// accepted: never a path.
+async function readForscore(file) {
+  try {
+    if (!(await forscoreFiles()).includes(file)) return { ok: false, error: 'This song is no longer in your forScore library.' };
+    return { ok: true, data: await fs.promises.readFile(path.join(FORSCORE_DIR(), file)) };
+  } catch (err) { return { ok: false, error: forscoreError(err) }; }
+}
+
+// The user's own song titles and hidden songs ({ titles: { file: title },
+// hidden: [file] }), kept with the app's data on this Mac.
+const FORSCORE_LABELS = () => path.join(app.getPath('userData'), 'forscore-labels.json');
+
+async function loadForscoreLabels() {
+  try { return JSON.parse(await fs.promises.readFile(FORSCORE_LABELS(), 'utf8')); }
+  catch (err) { return null; }
+}
+
+// Written to a temporary file first so a crash can't leave half a file.
+async function saveForscoreLabels(labels) {
+  const tmp = FORSCORE_LABELS() + '.tmp';
+  await fs.promises.writeFile(tmp, JSON.stringify(labels, null, 2));
+  await fs.promises.rename(tmp, FORSCORE_LABELS());
+}
+
+function openInForscore(file) {
+  if (typeof file !== 'string' || !/\.pdf$/i.test(file)) return;
+  return shell.openExternal('forscore://open?path=' + encodeURIComponent(file));
+}
+
 // The most recently created window and whether it's currently pointed at
 // DEV_URL instead of APP_URL — toggled by the admin-only dev button.
 let mainWindow = null;
@@ -125,6 +173,12 @@ app.whenReady().then(async () => {
     if (!LAUNCHABLE_APPS.includes(appName)) return;
     execFile('open', ['-a', appName]);
   });
+  ipcMain.handle('forscore-list', () => listForscore());
+  ipcMain.handle('forscore-read', (e, file) => readForscore(file));
+  ipcMain.handle('forscore-labels-load', () => loadForscoreLabels());
+  let labelsSaving = Promise.resolve(); // one save at a time, in order
+  ipcMain.handle('forscore-labels-save', (e, labels) => (labelsSaving = labelsSaving.catch(() => {}).then(() => saveForscoreLabels(labels))));
+  ipcMain.handle('forscore-open', (e, file) => openInForscore(file));
   ipcMain.handle('save-credentials', (e, email, password) => saveCredentials(email, password));
   ipcMain.handle('load-credentials', () => loadCredentials());
   ipcMain.handle('clear-credentials', () => clearCredentials());
