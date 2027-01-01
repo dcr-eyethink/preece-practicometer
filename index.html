@@ -637,12 +637,15 @@
   .unsaved-overlay { position: fixed; inset: 0; background: rgba(20,24,34,0.4); display: flex; align-items: center; justify-content: center; z-index: 10000; }
   .unsaved-box { width: 380px; max-width: 90vw; padding: 22px; background: #fff; border: 1px solid #e0e0e0; border-radius: 10px; box-shadow: 0 12px 40px rgba(0,0,0,0.2); }
   .unsaved-message { margin: 0 0 18px; font-size: 14px; color: #333; line-height: 1.5; }
+  .unsaved-error { margin: 0 0 14px; font-size: 13px; color: #b3261e; }
+  .unsaved-error:empty { display: none; }
   .unsaved-actions { display: flex; justify-content: flex-end; gap: 8px; }
 </style>
 
 <div id="unsavedChangesOverlay" class="unsaved-overlay" style="display:none">
   <div class="unsaved-box">
-    <p class="unsaved-message">You have unsaved changes to this practice list. Save them before going back?</p>
+    <p class="unsaved-message" id="unsavedMessage"></p>
+    <p class="unsaved-error" id="unsavedError" role="alert"></p>
     <div class="unsaved-actions">
       <button class="btn" id="unsavedCancelBtn">Cancel</button>
       <button class="btn" id="unsavedDiscardBtn">Discard changes</button>
@@ -2722,6 +2725,10 @@
   }
 
   async function openSet(fp) {
+    // Loaded before anything changes, so the rows on screen always belong to filePath.
+    let data;
+    try { data = await window.api.readCSV(fp); }
+    catch (err) { console.error('Opening the list failed:', err); alert('Could not open the list: ' + ((err && err.message) || err)); return; }
     if (window.closeImportPanel) window.closeImportPanel();
     setsPanel.style.display = 'none';
     editorWrap.classList.add('active');
@@ -2730,7 +2737,6 @@
     filePath = fp;
     selectedRowIdx = -1;
     pickedRows = new Set();
-    const data = await window.api.readCSV(fp);
     currentSetName = data.name;
     document.getElementById('editorTitle').value = data.name;
     rows = data.rows;
@@ -2820,46 +2826,90 @@
   let filePath = null, currentSetName = '', rows = [], practiceActive = false, baseRatios = [];
 
   // ── Unsaved-changes tracking ──
-  // savedRowsSnapshot is a JSON snapshot of `rows` as of the last load or
-  // save; hasUnsavedChanges() compares the live `rows` against it so Back
-  // (and other ways of leaving the editor) can warn before silently
-  // discarding in-memory edits that were never sent to saveCSV.
-  let savedRowsSnapshot = null;
-  function markSaved() { savedRowsSnapshot = JSON.stringify(rows); }
+  // savedRows is a JSON copy of `rows` as of the last load or save, and
+  // savedKey the same in a form that ignores harmless differences (missing
+  // and empty notes, line-ending style). hasUnsavedChanges() compares the
+  // live rows against it so that closing the list, quitting or signing out
+  // can warn first. Every save of the open list goes through saveRows().
+  let savedRows = null, savedKey = null, closeUnsavedPrompt = null;
+  function rowsKey(list) { return JSON.stringify(list.map(({ notes, ...r }) => [r, (notes || '').replace(/\r\n?/g, '\n')])); }
+  function markSaved() { savedRows = JSON.stringify(rows); savedKey = rowsKey(rows); }
   function hasUnsavedChanges() {
-    return !!filePath && savedRowsSnapshot !== null && JSON.stringify(rows) !== savedRowsSnapshot;
+    if (!filePath || savedKey === null) return false;
+    saveCurrentNotes(); // include notes still being typed
+    return rowsKey(rows) !== savedKey;
   }
-  function confirmDiscardIfDirty(proceed) {
-    if (editorWrap.classList.contains('active') && !practiceActive && hasUnsavedChanges()) {
-      showUnsavedChangesPrompt(proceed);
-    } else {
-      proceed();
-    }
+  async function saveRows() {
+    saveCurrentNotes();
+    const id = filePath, json = JSON.stringify(rows), key = rowsKey(rows);
+    await window.api.saveCSV(id, JSON.parse(json));
+    // Edits made while the save was on its way still count as unsaved.
+    if (filePath === id) { savedRows = json; savedKey = key; }
   }
-  function showUnsavedChangesPrompt(proceed) {
+  // Puts the list back to how it was last saved.
+  function discardChanges() {
+    notesRowIdx = -1; settingsTargetRowIdx = -1; // so neither is written into the restored rows
+    rows = JSON.parse(savedRows);
+    renderEditor(); updateTotal(); snapshotRatios();
+  }
+  function confirmDiscardIfDirty(proceed, before) {
+    if (hasUnsavedChanges()) showUnsavedChangesPrompt(proceed, before || 'closing it');
+    else proceed();
+  }
+  window.confirmUnsavedChanges = confirmDiscardIfDirty;
+  function showUnsavedChangesPrompt(proceed, before) {
+    if (closeUnsavedPrompt) closeUnsavedPrompt(); // replaced by the newer question
     const overlay = document.getElementById('unsavedChangesOverlay');
     const saveBtnEl = document.getElementById('unsavedSaveBtn');
     const discardBtnEl = document.getElementById('unsavedDiscardBtn');
     const cancelBtnEl = document.getElementById('unsavedCancelBtn');
+    const errorEl = document.getElementById('unsavedError');
+    document.getElementById('unsavedMessage').textContent = 'You have unsaved changes to “' + currentSetName + '”. Save them before ' + before + '?';
+    errorEl.textContent = '';
     overlay.style.display = 'flex';
     function cleanup() {
       overlay.style.display = 'none';
+      closeUnsavedPrompt = null;
+      saveBtnEl.disabled = discardBtnEl.disabled = false;
       saveBtnEl.removeEventListener('click', onSave);
       discardBtnEl.removeEventListener('click', onDiscard);
       cancelBtnEl.removeEventListener('click', onCancel);
     }
+    closeUnsavedPrompt = cleanup;
     async function onSave() {
-      await window.api.saveCSV(filePath, rows);
-      markSaved();
-      cleanup();
-      proceed();
+      saveBtnEl.disabled = discardBtnEl.disabled = true;
+      try { await saveRows(); }
+      catch (err) {
+        console.error('Saving the list failed:', err);
+        saveBtnEl.disabled = discardBtnEl.disabled = false;
+        errorEl.textContent = 'Couldn’t save: ' + ((err && err.message) || err);
+        return;
+      }
+      if (closeUnsavedPrompt !== cleanup) return; // cancelled while saving
+      cleanup(); proceed();
     }
-    function onDiscard() { cleanup(); proceed(); }
-    function onCancel() { cleanup(); }
+    function onDiscard() { cleanup(); discardChanges(); proceed(); }
+    function onCancel() {
+      cleanup();
+      // Back to the list itself if something else was covering it.
+      if (!practiceActive && !editorWrap.classList.contains('active')) {
+        currentFeature = null;
+        showCentralPanel('editor'); resizeToPane('editor');
+        if (window.setActiveTopBarIcon) window.setActiveTopBarIcon('practiceListBtn');
+      }
+    }
     saveBtnEl.addEventListener('click', onSave);
     discardBtnEl.addEventListener('click', onDiscard);
     cancelBtnEl.addEventListener('click', onCancel);
+    saveBtnEl.focus();
   }
+  // Quitting, or closing the window or tab. A browser asks in its own words;
+  // the Mac app just stays open, so ask here and then close it.
+  window.addEventListener('beforeunload', e => {
+    if (!hasUnsavedChanges()) return;
+    e.preventDefault(); e.returnValue = '';
+    if (window.electronAPI) setTimeout(() => confirmDiscardIfDirty(() => window.close(), 'closing Practicometer'), 0);
+  });
   const totalValueEl = document.getElementById('totalValue');
   const scaleSlider = document.getElementById('scaleSlider');
 
@@ -3107,7 +3157,7 @@
     if (!filePath) return;
     const clean = !hasUnsavedChanges();
     syncSongTitles();
-    if (clean && hasUnsavedChanges()) window.api.saveCSV(filePath, rows).then(markSaved).catch(err => console.error('Failed to save song titles:', err));
+    if (clean && hasUnsavedChanges()) saveRows().catch(err => console.error('Failed to save song titles:', err));
     renderEditor();
     if (practiceActive && rows[practiceIdx]) activityEl.textContent = rows[practiceIdx].activity;
   };
@@ -3126,7 +3176,7 @@
       if (last.song && last.minutes > 0) { itemBaseSec = totalSec - remainSec; sessionActivities.push(next); }
       else Object.assign(last, next, { minutes: last.minutes });
     }
-    if (filePath) window.api.saveCSV(filePath, rows).then(markSaved).catch(err => console.error('Failed to save the chosen song:', err));
+    if (filePath) saveRows().catch(err => console.error('Failed to save the chosen song:', err));
   };
   function makeScoreRow(scoreId, scoreName) {
     return { activity: scoreName || 'Score', time: 5, notes: '', kind: 'score', scoreId };
@@ -3388,7 +3438,17 @@
   titleInput.addEventListener('blur', commitRename);
   titleInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); titleInput.blur(); } if (e.key === 'Escape') { titleInput.value = currentSetName; titleInput.blur(); } });
 
-  document.getElementById('saveBtn').addEventListener('click', async () => { await window.api.saveCSV(filePath, rows); markSaved(); document.getElementById('status').textContent = 'Saved.'; setTimeout(() => { document.getElementById('status').textContent = ''; }, 2000); });
+  document.getElementById('saveBtn').addEventListener('click', async () => {
+    const status = document.getElementById('status');
+    try { await saveRows(); }
+    catch (err) {
+      console.error('Saving the list failed:', err);
+      status.textContent = 'Not saved: ' + ((err && err.message) || err);
+      return; // stays up until a save works
+    }
+    status.textContent = 'Saved.';
+    setTimeout(() => { if (status.textContent === 'Saved.') status.textContent = ''; }, 2000);
+  });
 
   // ===================== PRACTICE =====================
   const CIRC = 2 * Math.PI * 43;
@@ -3565,7 +3625,7 @@
     } else {
       row.settings = settings;
     }
-    if (filePath) window.api.saveCSV(filePath, rows).then(markSaved).catch(err => console.error('Failed to save row settings:', err));
+    if (filePath) saveRows().catch(err => console.error('Failed to save row settings:', err));
   }
 
   // Called whenever practice moves off a row/function for good

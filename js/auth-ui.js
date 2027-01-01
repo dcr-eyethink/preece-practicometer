@@ -63,11 +63,13 @@
       if (window.electronAPI) window.electronAPI.clearCredentials();
       location.reload();
     };
-    if (window.FeedbackUI) {
-      window.FeedbackUI.openOnExit(doSignOut);
-    } else {
-      doSignOut();
-    }
+    window.confirmUnsavedChanges(() => {
+      if (window.FeedbackUI) {
+        window.FeedbackUI.openOnExit(doSignOut);
+      } else {
+        doSignOut();
+      }
+    }, 'signing out');
   });
 
   async function afterSignedIn() {

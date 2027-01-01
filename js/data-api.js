@@ -54,11 +54,14 @@
 
   async function saveCSV(id, rows) {
     requireClient();
-    const { error } = await client
+    const { data, error } = await client
       .from(TABLE)
       .update({ rows, updated_at: new Date().toISOString() })
-      .eq('id', id);
+      .eq('id', id)
+      .select('id');
     if (error) throw error;
+    // No error but nothing updated: signed out, or the list no longer exists.
+    if (!data || data.length === 0) throw new Error('the list wasn’t found. Check that you’re still signed in.');
     return true;
   }
 
