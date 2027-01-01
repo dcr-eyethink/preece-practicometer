@@ -13,6 +13,7 @@
   function read(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) || fallback; } catch (e) { return fallback; } }
   function write(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) { console.error('forScore: could not save', key, e); } }
   let titles = {}, hidden = [], files = read(LIBRARY, []);
+  const added = new Set(); // songs that have appeared since the library was last read; marked New until the app is next opened
 
   // Titles and hidden songs live in a file beside the desktop app's other data.
   const labelsReady = available ? api.loadForscoreLabels().then(l => {
@@ -32,6 +33,7 @@
     await labelsReady;
     const res = await api.listForscore();
     if (!res || !res.ok) throw new Error((res && res.error) || 'Could not read the forScore library.');
+    if (files.length) res.files.forEach(f => { if (!files.includes(f)) added.add(f); });
     files = res.files;
     write(LIBRARY, files);
     return files;
@@ -69,13 +71,17 @@
     const list = document.createElement('div'); list.className = 'fs-list';
     const foot = document.createElement('button'); foot.className = 'fs-hidden-toggle';
     box.append(search, list, foot);
-    let showHidden = false, message = '';
+    let showHidden = false, message = '', failed = false;
 
     function row(f) {
       const r = document.createElement('div'); r.className = 'fs-row';
       const isHidden = hidden.includes(f);
       if (isHidden) r.classList.add('fs-is-hidden');
       const b = document.createElement('button'); b.className = 'fs-song'; b.textContent = title(f);
+      if (added.has(f)) {
+        const tag = document.createElement('span'); tag.className = 'fs-new'; tag.textContent = 'New';
+        b.append(' ', tag);
+      }
       b.addEventListener('click', () => onPick(f));
       r.appendChild(b);
       if (editable) {
@@ -108,8 +114,8 @@
     }
     function render() {
       const q = norm(search.value);
-      const songs = files.filter(f => (showHidden || !hidden.includes(f)) && (!q || norm(title(f)).includes(q)))
-        .sort((a, b) => (b === first) - (a === first) || title(a).localeCompare(title(b), undefined, { sensitivity: 'base', numeric: true }));
+      const songs = (failed ? [] : files).filter(f => (showHidden || !hidden.includes(f)) && (!q || norm(title(f)).includes(q)))
+        .sort((a, b) => (b === first) - (a === first) || added.has(b) - added.has(a) || title(a).localeCompare(title(b), undefined, { sensitivity: 'base', numeric: true }));
       list.innerHTML = '';
       songs.forEach(f => list.appendChild(row(f)));
       if (!songs.length) {
@@ -125,7 +131,7 @@
     foot.addEventListener('click', () => { showHidden = !showHidden; render(); });
     if (!files.length) message = 'Loading…';
     render();
-    load().then(() => { message = ''; }, err => { files = []; message = err.message; }).then(() => {
+    load().then(() => { message = ''; }, err => { failed = true; message = err.message; }).then(() => {
       if (!list.querySelector('.fs-rename')) render(); // don't interrupt a rename already under way
     });
     return { search };
@@ -198,7 +204,24 @@
   // Opened by a practice item: its song, or the list if it has none yet.
   function openForRow(row) { if (row.song) openSong(row.song); else openList(); }
 
+  // Checks the library when the app opens and says so if songs were added.
+  async function checkForNew() {
+    try { await load(); } catch (err) { console.error('forScore: start-up check failed', err); return; }
+    const names = files.filter(f => added.has(f)).map(title);
+    if (!names.length) return;
+    const n = document.createElement('div'); n.className = 'fs-notice'; n.setAttribute('role', 'status');
+    const text = document.createElement('span');
+    text.textContent = (names.length === 1 ? 'New forScore song: ' : names.length + ' new forScore songs: ')
+      + names.slice(0, 3).join(', ') + (names.length > 3 ? ' and ' + (names.length - 3) + ' more' : '');
+    const close = document.createElement('button'); close.className = 'fs-tool'; close.textContent = '×'; close.setAttribute('aria-label', 'Dismiss');
+    close.addEventListener('click', () => n.remove());
+    n.append(text, close);
+    document.body.appendChild(n);
+    setTimeout(() => n.remove(), 12000);
+  }
+
   if (available) {
+    checkForNew();
     $('forscoreBtn').style.display = '';
     $('forscoreBtn').addEventListener('click', () => {
       if (window.clearSettingsRowTarget) window.clearSettingsRowTarget();
