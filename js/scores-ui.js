@@ -163,6 +163,7 @@
   // dispatch in index.html.
   async function showActive(scoreId) {
     if (window.copyIcon) window.copyIcon('scoresIconBtn', 'scorePanelIcon');
+    window.PdfViewer.clear(scoreViewer);
     scoreViewer.innerHTML = '<div class="score-loading">Loading…</div>';
     scoreActiveTitle.textContent = 'Score';
     try {
@@ -175,10 +176,7 @@
         img.alt = name;
         scoreViewer.appendChild(img);
       } else {
-        const embed = document.createElement('embed');
-        embed.src = url;
-        embed.type = mimeType || 'application/pdf';
-        scoreViewer.appendChild(embed);
+        window.PdfViewer.show(scoreViewer, url);
       }
     } catch (err) {
       scoreViewer.innerHTML = '<div class="score-loading">Could not load this score.</div>';

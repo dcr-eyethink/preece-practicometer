@@ -158,7 +158,7 @@
 
   function clearViewer() {
     loadId++;
-    $('forscoreViewer').innerHTML = '';
+    window.PdfViewer.clear($('forscoreViewer'));
     if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null; }
   }
   function openPanel() {
@@ -188,9 +188,7 @@
       if (id !== loadId) return; // another song was opened meanwhile
       if (!res || !res.ok) throw new Error((res && res.error) || 'Could not open this song.');
       blobUrl = URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
-      const embed = document.createElement('embed');
-      embed.type = 'application/pdf'; embed.src = blobUrl + '#navpanes=0';
-      viewer.innerHTML = ''; viewer.appendChild(embed);
+      window.PdfViewer.show(viewer, blobUrl);
     } catch (err) {
       if (id !== loadId) return;
       viewer.innerHTML = '<div class="score-loading"></div>';

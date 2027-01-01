@@ -346,6 +346,20 @@
   .score-viewer embed { width: 100%; height: 100%; }
   .score-viewer .score-loading { color: #999; font-style: italic; }
 
+  /* ---- PDF viewer (js/pdf-viewer.js) ---- */
+  .pv { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; background: #fff; }
+  .pv-bar { display: flex; align-items: center; gap: 4px; padding-bottom: 8px; flex-shrink: 0; }
+  .pv-gap { flex: 1; }
+  .pv-count { min-width: 56px; text-align: center; font-size: 14px; color: #445; font-variant-numeric: tabular-nums; }
+  .pv-btn { display: flex; align-items: center; justify-content: center; min-width: 36px; height: 36px; padding: 0 6px; border: 0; border-radius: 8px; background: none; color: #1a4a8a; font: inherit; font-size: 13px; cursor: pointer; }
+  .pv-btn:hover:not(:disabled) { background: #e8eefc; }
+  .pv-btn:disabled { color: #c3c9d6; cursor: default; }
+  .pv-zoom { min-width: 50px; }
+  .pv-page { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
+  .pv-page canvas { display: block; margin: 0 auto; }
+  .pv-full { position: fixed; inset: 0; z-index: 900; padding: 8px 16px; box-sizing: border-box; }
+  .pv-full .pv-page { scrollbar-gutter: auto; }
+
   /* ---- forScore songs ---- */
   .fs-actions { display: flex; gap: 8px; margin-bottom: 12px; flex-shrink: 0; }
   #forscoreTitle { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1186,6 +1200,7 @@
 <script src="js/data-api.js"></script>
 <script src="js/default-sets.js"></script>
 <script src="js/default-scores.js"></script>
+<script src="js/pdf-viewer.js"></script>
 <script src="js/scores-ui.js"></script>
 <script src="js/forscore.js"></script>
 <script src="js/practice-log.js"></script>
@@ -3115,11 +3130,29 @@
     return { activity: scoreName || 'Score', time: 5, notes: '', kind: 'score', scoreId };
   }
 
-  // Touch-friendly equivalent of dragging a top-bar function/score icon
-  // onto a row — needed since native HTML5 drag-and-drop doesn't fire from
-  // a touchscreen at all. Left available on desktop too as a plain
-  // alternative to dragging, not just a mobile fallback.
-  async function showInsertMenu(afterIdx, anchorEl) {
+  // Gives a practice item a learning function or score, or (add = null) takes
+  // it away again. The item keeps its own name, time and notes.
+  function attachToRow(row, add) {
+    if (!rows.includes(row)) return; // another list was opened meanwhile
+    saveCurrentNotes(); notesRowIdx = -1; // so the open notes panel can't write the old text back
+    const old = row.kind === 'function' ? makeFunctionRow(row.functionId) : null;
+    if (old && row.notes === old.notes) row.notes = ''; // only the old function's help text
+    // A name that was filled in automatically changes along with the function.
+    if (add && old && (row.activity === old.activity || (row.songTitle && row.activity === row.songTitle))) row.activity = '';
+    if (row.kind && row.kind !== 'task') { delete row.settings; delete row.levelSettings; }
+    ['kind', 'functionId', 'scoreId', 'song', 'songTitle'].forEach(k => delete row[k]);
+    if (add) {
+      const name = (row.activity || '').trim(), notes = (row.notes || '').trim();
+      Object.assign(row, add, { activity: name ? row.activity : add.activity, notes: notes ? row.notes : add.notes, time: row.time });
+    }
+    renderEditor(); updateTotal(); snapshotRatios();
+    selectRow(rows.indexOf(row));
+    if (add && add.functionId === 'forscore') chooseSongFor(row);
+  }
+
+  // Menu for choosing what a practice item opens. Dragging a top-bar icon
+  // onto the list adds a new item instead.
+  async function showAttachMenu(row, anchorEl) {
     document.querySelectorAll('.insert-menu').forEach(m => m.remove());
     const menu = document.createElement('div');
     menu.className = 'insert-menu';
@@ -3127,7 +3160,7 @@
       const item = document.createElement('button');
       item.className = 'insert-menu-item';
       item.textContent = label;
-      item.addEventListener('click', () => { onClick(); menu.remove(); });
+      item.addEventListener('click', () => { menu.remove(); onClick(); });
       menu.appendChild(item);
     }
     function addHeader(text) {
@@ -3136,15 +3169,15 @@
       h.textContent = text;
       menu.appendChild(h);
     }
+    if (row.kind && row.kind !== 'task') {
+      addHeader('This item');
+      if (row.functionId === 'forscore' && window.Forscore.available) addItem(row.song ? 'Choose a different song' : 'Choose a song', () => chooseSongFor(row));
+      addItem('Remove ' + (row.kind === 'score' ? 'score' : (FUNCTION_LABELS[row.functionId] || 'function')), () => attachToRow(row, null));
+    }
     addHeader('Learning function');
     Object.keys(FUNCTION_LABELS).forEach(fid => {
-      if (fid === 'forscore' && !window.Forscore.available) return;
-      addItem(FUNCTION_LABELS[fid], () => {
-        const newRow = makeFunctionRow(fid);
-        rows.splice(afterIdx + 1, 0, newRow);
-        renderEditor(); updateTotal(); snapshotRatios();
-        if (fid === 'forscore') chooseSongFor(newRow);
-      });
+      if (fid === row.functionId || (fid === 'forscore' && !window.Forscore.available)) return;
+      addItem(FUNCTION_LABELS[fid], () => attachToRow(row, makeFunctionRow(fid)));
     });
     addHeader('Score');
     let scores = [];
@@ -3155,10 +3188,7 @@
       empty.textContent = 'No scores uploaded yet';
       menu.appendChild(empty);
     } else {
-      scores.forEach(s => addItem(s.name, () => {
-        rows.splice(afterIdx + 1, 0, makeScoreRow(s.id, s.name));
-        renderEditor(); updateTotal(); snapshotRatios();
-      }));
+      scores.forEach(s => addItem(s.name, () => attachToRow(row, makeScoreRow(s.id, s.name))));
     }
     document.body.appendChild(menu);
     const r = anchorEl.getBoundingClientRect();
@@ -3255,25 +3285,23 @@
       inA.setAttribute('data-tip', 'Name of this practice activity.');
       // Leading slot, same footprint either way so every row's title lines
       // up: the row's own function/score badge if it has one, otherwise (on
-      // a plain task row, and only outside practice) the button to insert a
-      // learning function or score below this row.
+      // a plain task row, and only outside practice) the button to add a
+      // learning function or score to this row.
       let iconSrc = row.kind && row.kind !== 'task' ? rowKindIconSrc(row) : null;
       if (iconSrc) {
         const badgeIcon = document.createElement('img'); badgeIcon.className = 'row-kind-icon'; badgeIcon.src = iconSrc;
         badgeIcon.alt = row.kind === 'score' ? 'Score' : (FUNCTION_LABELS[row.functionId] || row.functionId);
         badgeIcon.setAttribute('data-tip', row.kind === 'score' ? 'This item shows a score when active.' : 'This item opens a learning function when active — the title is yours to edit.');
-        if (row.functionId === 'forscore' && window.Forscore.available && !practiceActive) {
-          badgeIcon.setAttribute('data-tip', row.song ? 'Shows ' + window.Forscore.title(row.song) + ' when active. Click to choose a different song.' : 'Click to choose a song from your forScore library.');
+        if (!practiceActive) {
+          const what = row.kind === 'score' ? 'a score' : row.song ? window.Forscore.title(row.song) : (FUNCTION_LABELS[row.functionId] || 'a learning function');
+          badgeIcon.setAttribute('data-tip', 'Opens ' + what + ' when active. Click to change or remove it.');
           badgeIcon.style.cursor = 'pointer';
-          badgeIcon.addEventListener('click', () => chooseSongFor(rows[i]));
+          badgeIcon.addEventListener('click', () => showAttachMenu(rows[i], badgeIcon));
         }
         activityWrap.appendChild(badgeIcon);
       } else if (!practiceActive) {
-        // Same result as dragging a top-bar function/score icon onto this
-        // row, without needing a drag gesture — the only way to do this on
-        // a touchscreen, where the top bar's native HTML5 drag doesn't work.
-        const addFn = document.createElement('button'); addFn.className = 'add-row-btn row-kind-slot'; addFn.textContent = '⊕'; addFn.setAttribute('data-tip', 'Insert a learning function or score below this one.');
-        addFn.addEventListener('click', () => showInsertMenu(i, addFn));
+        const addFn = document.createElement('button'); addFn.className = 'add-row-btn row-kind-slot'; addFn.textContent = '⊕'; addFn.setAttribute('data-tip', 'Add a learning function or score to this item.');
+        addFn.addEventListener('click', () => showAttachMenu(rows[i], addFn));
         activityWrap.appendChild(addFn);
       }
       activityWrap.appendChild(inA);

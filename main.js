@@ -167,7 +167,7 @@ app.whenReady().then(async () => {
     await systemPreferences.askForMediaAccess('microphone');
   }
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
-    callback(permission === 'media' || permission === 'midi' || permission === 'midiSysex');
+    callback(permission === 'media' || permission === 'midi' || permission === 'midiSysex' || permission === 'fullscreen');
   });
   ipcMain.handle('launch-app', (e, appName) => {
     if (!LAUNCHABLE_APPS.includes(appName)) return;
