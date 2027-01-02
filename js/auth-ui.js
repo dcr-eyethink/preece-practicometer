@@ -63,7 +63,7 @@
       if (window.electronAPI) window.electronAPI.clearCredentials();
       location.reload();
     };
-    window.confirmUnsavedChanges(() => {
+    window.confirmLeaving(() => {
       if (window.FeedbackUI) {
         window.FeedbackUI.openOnExit(doSignOut);
       } else {

@@ -302,7 +302,7 @@
         const devBtn = document.getElementById('devSiteBtn');
         if (devBtn && window.electronAPI) {
           devBtn.style.display = '';
-          devBtn.addEventListener('click', () => window.confirmUnsavedChanges(async () => {
+          devBtn.addEventListener('click', () => window.confirmLeaving(async () => {
             try {
               const onDev = await window.electronAPI.toggleDevSite();
               devBtn.classList.toggle('active', onDev);

@@ -2858,7 +2858,13 @@
     if (hasUnsavedChanges()) showUnsavedChangesPrompt(proceed, before || 'closing it');
     else proceed();
   }
-  window.confirmUnsavedChanges = confirmDiscardIfDirty;
+  // Before quitting or signing out: first any activity that hasn't been
+  // logged, then any unsaved changes to the open list.
+  let okToLeave = false;
+  function confirmLeaving(proceed, before) {
+    confirmActivity(() => confirmDiscardIfDirty(() => { okToLeave = true; proceed(); }, before), before);
+  }
+  window.confirmLeaving = confirmLeaving;
   function showUnsavedChangesPrompt(proceed, before) {
     if (closeUnsavedPrompt) closeUnsavedPrompt(); // replaced by the newer question
     const overlay = document.getElementById('unsavedChangesOverlay');
@@ -2905,12 +2911,13 @@
     cancelBtnEl.addEventListener('click', onCancel);
     saveBtnEl.focus();
   }
-  // Quitting, or closing the window or tab. A browser asks in its own words;
-  // the Mac app just stays open, so ask here and then close it.
+  // Quitting, or closing the window or tab. A browser asks in its own words,
+  // and only about the list; the Mac app just stays open, so ask here and
+  // then close it.
   window.addEventListener('beforeunload', e => {
-    if (!hasUnsavedChanges()) return;
+    if (okToLeave || !(hasUnsavedChanges() || (window.electronAPI && activityPending()))) return;
     e.preventDefault(); e.returnValue = '';
-    if (window.electronAPI) setTimeout(() => confirmDiscardIfDirty(() => window.close(), 'closing Practicometer'), 0);
+    if (window.electronAPI) setTimeout(() => confirmLeaving(() => window.close(), 'closing Practicometer'), 0);
   });
   const totalValueEl = document.getElementById('totalValue');
   const scaleSlider = document.getElementById('scaleSlider');
@@ -4114,8 +4121,18 @@
   // the forScore library (desktop app), or ignore it.
   const FP_GAP_MS = 120000, FP_PAUSE_MS = 120000, FP_MIN_MS = 60000;
   let fpState = 'none', fpFirstAt = 0, fpLast = 0, fpActiveMs = 0, fpLastNoteAt = 0, fpToast = null, fpQuietUntil = 0;
+  let fpLeaving = null, fpBackdrop = null, fpBusy = false, fpLogId = null; // set while the window is asking before quitting
   const fpClock = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  function fpRemoveToast() { if (fpToast) { fpToast.remove(); fpToast = null; } }
+  function fpRemoveToast() { fpStopLeaving(); if (fpToast) { fpToast.remove(); fpToast = null; } }
+  function fpStopLeaving() {
+    fpLeaving = null;
+    if (fpBackdrop) { fpBackdrop.remove(); fpBackdrop = null; }
+    if (!fpToast) return;
+    fpToast.style.zIndex = 9998;
+    fpToast.querySelector('[data-a="stay"]').style.display = 'none';
+    fpToast.querySelector('[data-fp="leaving"]').textContent = '';
+    fpToast.querySelector('[data-fp="error"]').textContent = '';
+  }
   function fpCount(now) { const g = now - fpLast; if (g > 0 && g <= FP_PAUSE_MS) fpActiveMs += g; fpLast = now; }
   // The list whose items are offered: the open one, else the last one opened.
   let fpList = null, fpListKey = '';
@@ -4157,11 +4174,14 @@
       // Built once: only the text line changes as notes arrive, so an open item list isn't disturbed.
       fpToast.innerHTML = '<style>.fp-item{display:block;width:100%;font:inherit;text-align:left;padding:7px 12px;border:0;background:none;cursor:pointer}.fp-item:hover,.fp-item:focus-visible{background:#e8eefc}</style>'
         + '<div data-fp="text" style="margin-bottom:12px"></div>'
+        + '<div data-fp="leaving" style="font-weight:600;margin-bottom:12px"></div>'
+        + '<div data-fp="error" role="alert" style="color:#b3261e;margin-bottom:12px"></div>'
         + '<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">'
         + '<button data-a="log" style="' + btn + 'border:1px solid #3a6fe0;background:#3a6fe0;color:#fff">Log free play</button>'
         + '<button data-a="choose" aria-expanded="false" style="' + btn + 'display:none;border:1px solid #3a6fe0;background:#3a6fe0;color:#fff">Log item</button>'
         + (window.Forscore.available ? '<button data-a="songs" aria-expanded="false" style="' + btn + 'border:1px solid #3a6fe0;background:#3a6fe0;color:#fff">Log forScore song</button>' : '')
-        + '<button data-a="ignore" style="' + btn + 'border:1px solid #b8c2e0;background:#f4f6fc">Ignore</button></div>'
+        + '<button data-a="ignore" style="' + btn + 'border:1px solid #b8c2e0;background:#f4f6fc">Ignore</button>'
+        + '<button data-a="stay" style="' + btn + 'display:none;border:1px solid #b8c2e0;background:#f4f6fc">Cancel</button></div>'
         + '<div data-fp="items" style="display:none;margin-top:12px;max-height:45vh;overflow-y:auto;border:1px solid #b8c2e0;border-radius:8px;text-align:left"></div>'
         + '<div data-fp="songs" class="fs-box" style="display:none;margin-top:12px;height:45vh;text-align:left"></div>';
       fpToast.addEventListener('click', e => {
@@ -4183,7 +4203,9 @@
     const m = Math.floor(fpActiveMs / 60000), sec = Math.floor(fpActiveMs / 1000) % 60;
     fpToast.querySelector('[data-fp="text"]').innerHTML = 'There&rsquo;s been <b>' + (m ? m + ' min ' : '') + sec + ' s</b> of activity since <b>' + fpClock(fpFirstAt) + '</b>.';
   }
-  function fpAct(a, pick) {
+  async function fpAct(a, pick) {
+    if (fpBusy) return;
+    if (a === 'stay') { fpStopLeaving(); return; }
     let setName = 'Free play', entry = { activity: 'Free play', level: null };
     if (a === 'item') {
       const row = fpList ? fpList.rows[+pick] : null;
@@ -4193,13 +4215,102 @@
       setName = 'forScore'; entry = { activity: window.Forscore.title(pick), song: pick, level: null };
     }
     const secs = Math.max(1, Math.round(fpActiveMs / 1000)), startedAt = new Date(fpFirstAt).toISOString();
-    fpState = 'none'; fpQuietUntil = Date.now() + FP_GAP_MS; fpRemoveToast();
-    if (a === 'ignore' || !window.api || !window.api.startPracticeLog) return;
-    window.api.startPracticeLog(setName).then(async id => {
-      if (window.api.updatePracticeLogEntry) await window.api.updatePracticeLogEntry(id, { startedAt }).catch(() => {});
+    const done = () => { fpState = 'none'; fpLogId = null; fpQuietUntil = Date.now() + FP_GAP_MS; fpRemoveToast(); };
+    const log = async () => {
+      if (!fpLogId) fpLogId = await window.api.startPracticeLog(setName); // kept, so trying again doesn't add a second entry
+      const id = fpLogId;
+      if (window.api.updatePracticeLogEntry) await window.api.updatePracticeLogEntry(id, { startedAt, setName }).catch(() => {});
       await window.api.finishPracticeLog(id, { durationSec: secs, activities: [Object.assign(entry, { minutes: Math.round(secs / 6) / 10 })] });
-      showDayTotal(id, secs);
-    }).catch(err => console.error('Failed to log free play:', err));
+      return id;
+    };
+    const proceed = fpLeaving;
+    if (a === 'ignore' || !window.api || !window.api.startPracticeLog) {
+      if (fpLogId) window.api.deletePracticeLogEntry(fpLogId).catch(() => {}); // from a try that failed halfway
+      done(); if (proceed) proceed();
+    } else if (proceed) {
+      // Quitting: wait until it's really logged.
+      const errorEl = fpToast.querySelector('[data-fp="error"]');
+      errorEl.textContent = ''; fpBusy = true;
+      try { await log(); }
+      catch (err) { console.error('Failed to log free play:', err); errorEl.textContent = 'Couldn’t log it: ' + ((err && err.message) || err); return; }
+      finally { fpBusy = false; }
+      done(); proceed();
+    } else {
+      const logged = log();
+      done();
+      logged.then(id => showDayTotal(id, secs)).catch(err => console.error('Failed to log free play:', err));
+    }
+  }
+
+  // ── Activity not yet logged, when quitting or signing out ──
+  // Either a practice that has been started and not finished, or a minute or
+  // more of MIDI playing outside one.
+  const practiceUnfinished = () => practiceActive && sessionElapsed > 0;
+  const playingUnlogged = () => !practiceActive && fpState === 'asking' && fpActiveMs >= FP_MIN_MS;
+  function activityPending() {
+    const auth = document.getElementById('authOverlay');
+    if (auth && auth.getClientRects().length) return false; // signed out: nothing can be logged
+    return practiceUnfinished() || playingUnlogged();
+  }
+  let closePracticePrompt = null;
+  function confirmActivity(proceed, before) {
+    if (closePracticePrompt) closePracticePrompt(); // replaced by the newer question
+    if (!activityPending()) proceed();
+    else if (practiceUnfinished()) askAboutPractice(proceed, before);
+    else askAboutPlaying(proceed, before);
+  }
+  function askAboutPlaying(proceed, before) {
+    fpRender();
+    fpStopLeaving();
+    fpLeaving = proceed;
+    fpBackdrop = document.createElement('div');
+    fpBackdrop.className = 'unsaved-overlay';
+    document.body.appendChild(fpBackdrop);
+    fpToast.style.zIndex = 10001;
+    fpToast.querySelector('[data-a="stay"]').style.display = '';
+    fpToast.querySelector('[data-fp="leaving"]').textContent = 'Log it before ' + before + '?';
+  }
+  function askAboutPractice(proceed, before) {
+    const wasRunning = !!timerId;
+    stopPracticeTimer(); stopSessionTimer();
+    const ov = document.createElement('div'); ov.className = 'unsaved-overlay';
+    ov.innerHTML = '<div class="unsaved-box" role="dialog" aria-modal="true" aria-label="Practice in progress"><p class="unsaved-message"></p><p class="unsaved-error" role="alert"></p><div class="unsaved-actions"><button class="btn" data-a="stay">Cancel</button><button class="btn" data-a="drop">Don’t log it</button><button class="btn btn-save" data-a="log">Log it</button></div></div>';
+    const errorEl = ov.querySelector('.unsaved-error');
+    ov.querySelector('.unsaved-message').textContent = 'You’re in the middle of practising “' + currentSetName + '” (' + fmtTime(sessionElapsed) + ' so far). Log it before ' + before + '?';
+    const close = () => { ov.remove(); closePracticePrompt = null; };
+    const resume = () => { close(); if (wasRunning && practiceActive) startPracticeTimer(); };
+    closePracticePrompt = resume;
+    let busy = false;
+    ov.addEventListener('click', async e => {
+      const a = e.target.dataset && e.target.dataset.a;
+      if (!a || busy) return;
+      if (a === 'stay') { resume(); return; }
+      busy = true; errorEl.textContent = '';
+      stopPracticeTimer(); stopSessionTimer(); // playing a note may have restarted them
+      try {
+        if (a === 'log') {
+          finalizeItemElapsed();
+          if (!practiceLogId) { // it couldn't be started at the time
+            practiceLogId = await window.api.startPracticeLog(currentSetName);
+            await window.api.updatePracticeLogEntry(practiceLogId, { startedAt: new Date(Date.now() - sessionElapsed * 1000).toISOString() });
+          }
+          await window.api.finishPracticeLog(practiceLogId, { durationSec: sessionElapsed, activities: sessionActivities });
+        } else if (practiceLogId) await window.api.deletePracticeLogEntry(practiceLogId);
+      } catch (err) {
+        console.error('Practice log:', err);
+        errorEl.textContent = (a === 'log' ? 'Couldn’t log it: ' : 'Couldn’t remove it from the log: ') + ((err && err.message) || err);
+        busy = false;
+        return;
+      }
+      practiceLogId = null; // dealt with, so ending the practice doesn't log it again
+      settingsTargetRowIdx = -1;
+      close();
+      if (idleModal) hideIdleModal();
+      document.getElementById('practiceClose').click();
+      proceed();
+    });
+    document.body.appendChild(ov);
+    ov.querySelector('[data-a="log"]').focus();
   }
   async function showDayTotal(newId, newSecs) {
     let mins = null;
