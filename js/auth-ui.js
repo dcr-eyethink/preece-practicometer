@@ -94,9 +94,12 @@
     if (!saved) return;
     try {
       await window.Auth.signIn(saved.email, saved.password);
-      afterSignedIn();
+      await afterSignedIn();
+      if (window.refreshSetsList) window.refreshSetsList(); // first loaded before signing in
     } catch (err) {
-      window.electronAPI.clearCredentials();
+      // Being offline doesn't make the saved sign-in wrong, so keep it.
+      if (window.LoadProblem.kindOf(err) === 'offline') errorEl.textContent = 'Can’t connect to the internet, so you can’t be signed in. Check your connection, then reopen Practicometer.';
+      else window.electronAPI.clearCredentials();
     }
   });
 })();

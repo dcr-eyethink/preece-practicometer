@@ -147,6 +147,9 @@
   // than breaking the whole set browser until someone runs it.
   async function listAllFoldersAndSets() {
     requireClient();
+    return window.LoadProblem.signedIn(client, readFoldersAndSets);
+  }
+  async function readFoldersAndSets() {
     let foldersRes = await client.from(FOLDERS_TABLE).select('id, name, parent_folder_id, position, trashed, created_at');
     if (foldersRes.error && foldersRes.error.code === '42P01') foldersRes = { data: [] };
     else if (foldersRes.error) throw foldersRes.error;
@@ -532,12 +535,14 @@
 
   async function listPracticeLog() {
     requireClient();
-    const { data, error } = await client
-      .from(LOG_TABLE)
-      .select('id, set_name, started_at, ended_at, duration_sec, activities, notes')
-      .order('started_at', { ascending: false });
-    if (error) throw error;
-    return data;
+    return window.LoadProblem.signedIn(client, async () => {
+      const { data, error } = await client
+        .from(LOG_TABLE)
+        .select('id, set_name, started_at, ended_at, duration_sec, activities, notes')
+        .order('started_at', { ascending: false });
+      if (error) throw error;
+      return data;
+    });
   }
 
   async function updatePracticeLogEntry(id, fields) {

@@ -20,15 +20,24 @@
     catch (err) { console.error('Failed to save practice log edit:', err); }
   }
 
+  const logProblem = document.getElementById('logProblem');
+  let renderId = 0;
   async function render() {
     if (!window.api) return;
+    const id = ++renderId;
     let entries;
     try {
       entries = await window.api.listPracticeLog();
     } catch (err) {
       console.error('Failed to load practice log:', err);
-      entries = [];
+      if (id !== renderId) return;
+      logTbody.innerHTML = '';
+      logEmpty.style.display = logTable.style.display = 'none';
+      window.LoadProblem.show(logProblem, 'your practice log', err, render);
+      return;
     }
+    if (id !== renderId) return; // a newer load has taken over
+    logProblem.innerHTML = '';
     logTbody.innerHTML = '';
     if (entries.length === 0) {
       logEmpty.style.display = 'block';

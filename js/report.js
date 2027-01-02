@@ -27,6 +27,7 @@
   .rep-card svg { width: 100%; height: auto; display: block; }
   .rep-legend { display: flex; gap: 18px; flex-wrap: wrap; font-size: 12px; color: #556; padding: 4px 0 6px 44px; }
   .rep-legend i { display: inline-block; width: 14px; height: 4px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+  .rep-failed .rep-stats, .rep-failed .rep-card { display: none; }
   .rep-empty { color: #888; text-align: center; padding: 30px 0; }
   .rep-tip { position: fixed; pointer-events: none; background: #223; color: #fff; font-size: 12px; padding: 4px 8px; border-radius: 6px; z-index: 600; display: none; }
   `;
@@ -48,6 +49,7 @@
       <label>From <input type="date" id="repFrom"></label>
       <label>To <input type="date" id="repTo"></label>
     </div>
+    <div id="repProblem"></div>
     <div class="rep-stats" id="repStats"></div>
     <div class="rep-card"><h3 id="repLineTitle">Minutes practised per day</h3><div id="repLine"></div></div>
     <div class="rep-card"><h3>Total minutes per practice item</h3><div id="repBars"></div></div>
@@ -202,7 +204,14 @@
     const stats = overlay.querySelector('#repStats');
     let entries = [];
     try { entries = await window.api.listPracticeLog(); }
-    catch (err) { console.error('Report: failed to load practice log', err); }
+    catch (err) {
+      console.error('Report: failed to load practice log', err);
+      overlay.classList.add('rep-failed');
+      window.LoadProblem.show(overlay.querySelector('#repProblem'), 'your practice log', err, render);
+      return;
+    }
+    overlay.classList.remove('rep-failed');
+    overlay.querySelector('#repProblem').innerHTML = '';
 
     if (!fromEl.value || !toEl.value) setPreset(defaultBtn());
     let from = parseDay(fromEl.value), to = parseDay(toEl.value);

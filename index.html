@@ -154,6 +154,8 @@
   td textarea { width: 100%; border: 1px solid transparent; padding: 7px 8px; font-size: 14px; font-family: inherit; border-radius: 4px; resize: vertical; min-height: 2.4em; }
   .log-activities { font-size: 13px; color: #666; }
   .log-empty { color: #888; }
+  .load-problem { border: 1px solid #e3c27a; background: #fff8e6; border-radius: 10px; padding: 14px 16px; margin: 8px 0; color: #5a4300; font-size: 14px; line-height: 1.5; }
+  .load-problem p { margin: 0 0 10px; }
   .table-scroll { overflow-x: auto; }
   .table-scroll table { min-width: 640px; }
   td input:focus { border-color: #a0b4f0; outline: none; background: #f8faff; }
@@ -895,6 +897,7 @@
       <button class="practice-close" id="logBackBtn" data-tip="Back to the practice list."><img src="icons/back.png" alt="Back"></button>
       <img class="panel-icon" id="logPanelIcon" alt=""><h2>Practice Log</h2>
     </div>
+    <div id="logProblem"></div>
     <div class="log-empty" id="logEmpty" style="display:none">No practice sessions logged yet — they're recorded automatically each time you finish a practice session.</div>
     <div class="table-scroll">
       <table id="logTable" style="display:none">
@@ -1203,6 +1206,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="js/config.js"></script>
 <script src="js/supabase-client.js"></script>
+<script src="js/load-problem.js"></script>
 <script src="js/auth.js"></script>
 <script src="js/data-api.js"></script>
 <script src="js/default-sets.js"></script>
@@ -2486,6 +2490,8 @@
       tree = await window.api.listAllFoldersAndSets();
     } catch (err) {
       console.error('listAllFoldersAndSets failed:', err);
+      if (mode === 'manage') document.getElementById('setsEmpty').style.display = 'none';
+      window.LoadProblem.show(container, 'your practice lists', err, () => renderSetBrowser(container, opts));
       return;
     }
     if (mode === 'manage') { manageTree = tree; selectedSetPath = null; setSetsSelectionEnabled(false); }
@@ -2537,6 +2543,7 @@
     dateBtn.querySelector('img').src = 'icons/sort-' + (treeSortMode === 'date-asc' ? 'date-asc' : 'date-desc') + '.png';
     loadSetsList();
   }
+  window.refreshSetsList = loadSetsList;
   document.getElementById('sortNameBtn').addEventListener('click', () => setSortMode('name'));
   document.getElementById('sortDateBtn').addEventListener('click', () => setSortMode('date'));
 
